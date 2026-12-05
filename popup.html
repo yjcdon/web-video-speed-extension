@@ -40,6 +40,16 @@
         <button type="button" data-speed="5">5×</button>
       </div>
 
+      <div class="skip-settings">
+        <label>
+          <input id="skipEnabled" type="checkbox" aria-label="启用 Option / Alt + ← / → 跳转" checked disabled>
+          Option / Alt + ← / →
+        </label>
+        <label>
+          <input id="skipSeconds" type="number" min="1" step="1" value="90" aria-label="每次跳过的秒数" disabled>
+          秒
+        </label>
+      </div>
     </main>
     <script src="popup.js"></script>
   </body>

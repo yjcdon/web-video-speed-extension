@@ -123,3 +123,34 @@ button.active {
   background: #f1faff;
 }
 
+.skip-settings,
+.skip-settings label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skip-settings {
+  justify-content: space-between;
+  margin-top: 16px;
+  font-size: 12px;
+}
+
+.skip-settings input[type="checkbox"] {
+  margin: 0;
+  accent-color: #00aeec;
+}
+
+.skip-settings input[type="number"] {
+  width: 64px;
+  padding: 5px 6px;
+  border: 1px solid #e3e5e7;
+  border-radius: 7px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
+.skip-settings input:disabled {
+  opacity: 0.55;
+}

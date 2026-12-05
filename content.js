@@ -3,10 +3,14 @@
 
   const STORAGE_KEY = 'holdSpeed';
   const DEFAULT_SPEED = 3;
+  const DEFAULT_SKIP_SECONDS = 90;
   const HOLD_DELAY_MS = 500;
   const USE_NATIVE_KEYS = /(^|\.)(bilibili|douyin)\.com$/.test(location.hostname);
+  const heldSkipKeys = new Set();
 
   let configuredSpeed = DEFAULT_SPEED;
+  let skipEnabled = false;
+  let skipSeconds = DEFAULT_SKIP_SECONDS;
   let isRightArrowHeld = false;
   let holdTimer = 0;
   let holdCandidateVideo = null;
@@ -14,20 +18,35 @@
   let speedBeforeHold = 1;
   let enforceFrame = 0;
 
-  chrome.storage.sync.get({ [STORAGE_KEY]: DEFAULT_SPEED }, (result) => {
+  chrome.storage.sync.get({
+    [STORAGE_KEY]: DEFAULT_SPEED,
+    skipEnabled: true,
+    skipSeconds: DEFAULT_SKIP_SECONDS
+  }, (result) => {
     configuredSpeed = normalizeSpeed(result[STORAGE_KEY]);
+    skipEnabled = result.skipEnabled !== false;
+    skipSeconds = normalizeSkipSeconds(result.skipSeconds);
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'sync' || !changes[STORAGE_KEY]) return;
-    configuredSpeed = normalizeSpeed(changes[STORAGE_KEY].newValue);
-    if (acceleratedVideo) setPlaybackRate(acceleratedVideo, configuredSpeed);
+    if (areaName !== 'sync') return;
+    if (changes[STORAGE_KEY]) {
+      configuredSpeed = normalizeSpeed(changes[STORAGE_KEY].newValue);
+      if (acceleratedVideo) setPlaybackRate(acceleratedVideo, configuredSpeed);
+    }
+    if (changes.skipEnabled) skipEnabled = changes.skipEnabled.newValue !== false;
+    if (changes.skipSeconds) skipSeconds = normalizeSkipSeconds(changes.skipSeconds.newValue);
   });
 
   function normalizeSpeed(value) {
     const speed = Number(value);
     if (!Number.isFinite(speed) || speed < 0.25 || speed > 16) return DEFAULT_SPEED;
     return Math.round(speed * 4) / 4;
+  }
+
+  /** 读取正整数跳转秒数，缺省时使用默认值。 */
+  function normalizeSkipSeconds(value) {
+    return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_SKIP_SECONDS;
   }
 
   function isEditableTarget(target) {
@@ -45,11 +64,11 @@
     return width * height;
   }
 
-  /** 选择当前页面或嵌入框架内可见、正在播放的视频，再按可见面积优先。 */
-  function findPlayerVideo() {
+  /** 优先选择当前页面或框架内可见的播放中视频，跳转也可选择已播完的视频。 */
+  function findPlayerVideo({ includeEnded = false } = {}) {
     const videos = [...document.querySelectorAll('video')]
       .map(video => ({ video, area: visibleArea(video) }))
-      .filter(({ video, area }) => area > 0 && !video.ended);
+      .filter(({ video, area }) => area > 0 && (includeEnded || !video.ended));
     if (!videos.length) return null;
 
     return videos.sort((a, b) => {
@@ -100,18 +119,30 @@
     }, 120);
   }
 
-  /** 开始识别右方向键长按；通用网站接管按键以阻止默认跳秒。 */
+  /** 组合键按下时跳转一次，单独按住右方向键时识别临时倍速。 */
   function onKeyDown(event) {
-    if (event.code !== 'ArrowRight') return;
+    const { code } = event;
+    if (code !== 'ArrowLeft' && code !== 'ArrowRight') return;
+    const isRightArrow = code === 'ArrowRight';
     // 从第一次按下起拦截通用网站的跳秒，包括系统自动产生的重复按键。
-    if (!USE_NATIVE_KEYS && isRightArrowHeld) {
+    if (heldSkipKeys.has(code) || (isRightArrow && !USE_NATIVE_KEYS && isRightArrowHeld)) {
       consumeKey(event);
       return;
     }
     if (
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-      event.composedPath().some(isEditableTarget) || event.repeat || isRightArrowHeld
+      event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
+      event.composedPath().some(isEditableTarget)
     ) return;
+
+    if (event.altKey) {
+      if (!skipEnabled) return;
+      const video = findPlayerVideo({ includeEnded: true });
+      if (!seekVideo(video, isRightArrow ? skipSeconds : -skipSeconds)) return;
+      heldSkipKeys.add(code);
+      consumeKey(event);
+      return;
+    }
+    if (!isRightArrow || isRightArrowHeld) return;
 
     holdCandidateVideo = findPlayerVideo();
     if (!holdCandidateVideo) return;
@@ -121,43 +152,55 @@
     holdTimer = window.setTimeout(beginAcceleration, HOLD_DELAY_MS);
   }
 
-  /** 松开结束临时倍速，通用网站未达到长按阈值时执行一次快进。 */
+  /** 松开时结束本次按键操作，通用网站短按右方向键快进五秒。 */
   function onKeyUp(event) {
+    if (heldSkipKeys.delete(event.code)) {
+      consumeKey(event);
+      return;
+    }
     if (event.code !== 'ArrowRight' || !isRightArrowHeld) return;
     if (!USE_NATIVE_KEYS) {
       consumeKey(event);
-      if (!acceleratedVideo) seekForward(holdCandidateVideo);
+      if (!acceleratedVideo) seekVideo(holdCandidateVideo, 5);
     }
     isRightArrowHeld = false;
     endAcceleration();
   }
 
-  /** 阻止网站对插件已接管的右方向键执行默认操作。 */
+  /** 接管扩展处理的按键，避免浏览器或网站同时处理。 */
   function consumeKey(event) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
-  /** 通用网站短按松开时快进五秒；直播只在可回看的时间范围内跳转。 */
-  function seekForward(video) {
-    if (!video?.isConnected) return;
-    const end = Number.isFinite(video.duration)
-      ? video.duration
-      : video.seekable.length ? video.seekable.end(video.seekable.length - 1) : NaN;
-    if (Number.isFinite(end)) video.currentTime = Math.min(video.currentTime + 5, end);
+  /** 按给定秒数前后跳转，范围为视频首尾或直播可回看的区间。 */
+  function seekVideo(video, seconds) {
+    if (!video?.isConnected) return false;
+
+    let start = 0;
+    let end = video.duration;
+    if (!Number.isFinite(end)) {
+      const { seekable } = video;
+      if (!seekable.length) return false;
+      start = seekable.start(0);
+      end = seekable.end(seekable.length - 1);
+    }
+    video.currentTime = Math.min(Math.max(video.currentTime + seconds, start), end);
+    return true;
   }
 
-  function cancelHold() {
+  /** 失焦时清理已接管的按键并结束临时倍速。 */
+  function resetKeys() {
+    heldSkipKeys.clear();
     if (!isRightArrowHeld && !acceleratedVideo) return;
     isRightArrowHeld = false;
     endAcceleration();
   }
 
-  // B站和抖音只观察按键；其他站点接管右方向键以区分短按快进和长按倍速。
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
-  window.addEventListener('blur', cancelHold, true);
+  window.addEventListener('blur', resetKeys, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancelHold();
+    if (document.hidden) resetKeys();
   });
 })();

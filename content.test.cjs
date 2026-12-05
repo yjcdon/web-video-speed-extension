@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 
-function setup(hostname = 'www.youtube.com', pathname = '/watch') {
+function setup(hostname = 'www.youtube.com', pathname = '/watch', storedSettings = {}) {
   let now = 0;
   let nextId = 0;
   const timers = new Map();
@@ -35,7 +35,7 @@ function setup(hostname = 'www.youtube.com', pathname = '/watch') {
   const context = {
     location: { hostname, pathname }, Element, document, innerWidth: 1280, innerHeight: 720,
     chrome: { storage: {
-      sync: { get: (defaults, fn) => fn(defaults) },
+      sync: { get: (defaults, fn) => fn({ ...defaults, ...storedSettings }) },
       onChanged: { addListener: fn => { storageListener = fn; } }
     } },
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
@@ -76,7 +76,8 @@ function setup(hostname = 'www.youtube.com', pathname = '/watch') {
     setVideos: value => { videos = value; },
     blur: () => listeners.get('blur')(),
     hide: () => { document.hidden = true; listeners.get('visibilitychange')(); },
-    speed: value => storageListener({ holdSpeed: { newValue: value } }, 'sync')
+    speed: value => storageListener({ holdSpeed: { newValue: value } }, 'sync'),
+    changeSettings: changes => storageListener(changes, 'sync')
   };
 }
 
@@ -121,7 +122,7 @@ test('YouTube 短按在视频末尾和直播可回看范围内跳转', () => {
   assert.equal(s.video.currentTime, 100);
   s.video.duration = Infinity;
   s.video.currentTime = 195;
-  s.video.seekable = { length: 1, end: () => 198 };
+  s.video.seekable = { length: 1, start: () => 120, end: () => 198 };
   s.key('keydown'); s.key('keyup');
   assert.equal(s.video.currentTime, 198);
 });
@@ -137,8 +138,89 @@ test('B站和抖音继续将短按和重复按键交给网站', () => {
   }
 });
 
+test('Option / Alt 加左右方向键每次按下跳转 90 秒', () => {
+  for (const host of ['www.youtube.com', 'www.bilibili.com', 'www.douyin.com', 'example.com']) {
+    const s = setup(host);
+    const right = { altKey: true };
+    const left = { altKey: true, code: 'ArrowLeft' };
+    s.video.duration = 300;
+    s.video.currentTime = 120;
+
+    assert.equal(s.key('keydown', right).defaultPrevented, true);
+    assert.equal(s.video.currentTime, 210);
+    assert.equal(s.key('keydown', { ...right, repeat: true }).stopped, true);
+    assert.equal(s.key('keydown', { repeat: true }).stopped, true);
+    s.advance(600);
+    assert.equal(s.video.currentTime, 210);
+    assert.equal(s.video.playbackRate, 1.5);
+    assert.equal(s.key('keyup').stopped, true);
+
+    assert.equal(s.key('keydown', left).defaultPrevented, true);
+    assert.equal(s.video.currentTime, 120);
+    assert.equal(s.key('keyup', left).stopped, true);
+  }
+});
+
+test('跳转读取同步设置并即时应用开关和秒数', () => {
+  const s = setup('example.com', '/watch', { skipEnabled: false, skipSeconds: 36 });
+  const shortcut = { altKey: true };
+  s.video.duration = 300;
+
+  assert.equal(s.key('keydown', shortcut).stopped, false);
+  s.key('keyup', shortcut);
+  assert.equal(s.video.currentTime, 10);
+
+  s.changeSettings({ skipEnabled: { newValue: true } });
+  s.key('keydown', shortcut); s.key('keyup', shortcut);
+  assert.equal(s.video.currentTime, 46);
+
+  s.changeSettings({ skipSeconds: { newValue: 60 } });
+  s.key('keydown', shortcut); s.key('keyup', shortcut);
+  assert.equal(s.video.currentTime, 106);
+
+  s.changeSettings({ skipSeconds: { newValue: 0 } });
+  s.key('keydown', shortcut); s.key('keyup', shortcut);
+  assert.equal(s.video.currentTime, 196);
+
+  s.changeSettings({ skipEnabled: { newValue: false } });
+  assert.equal(s.key('keydown', shortcut).stopped, false);
+  assert.equal(s.video.currentTime, 196);
+});
+
+test('跳转停在视频首尾和直播可回看范围内', () => {
+  const s = setup('example.com');
+  const right = { altKey: true };
+  const left = { altKey: true, code: 'ArrowLeft' };
+  s.video.currentTime = 75;
+
+  s.key('keydown', right); s.key('keyup', right);
+  assert.equal(s.video.currentTime, 100);
+  s.video.ended = true;
+  s.video.paused = true;
+  s.key('keydown', left); s.key('keyup', left);
+  assert.equal(s.video.currentTime, 10);
+  s.key('keydown', left); s.key('keyup', left);
+  assert.equal(s.video.currentTime, 0);
+
+  s.video.ended = false;
+  s.video.duration = Infinity;
+  s.video.currentTime = 175;
+  s.video.seekable = { length: 1, start: () => 120, end: () => 198 };
+  s.key('keydown', left); s.key('keyup', left);
+  assert.equal(s.video.currentTime, 120);
+  s.key('keydown', right); s.key('keyup', right);
+  assert.equal(s.video.currentTime, 198);
+
+  s.video.seekable = { length: 0 };
+  assert.equal(s.key('keydown', left).stopped, false);
+});
+
 test('输入框、可编辑区域、组合键和其他方向键保留原行为', () => {
-  for (const options of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }, { code: 'ArrowLeft' }]) {
+  for (const options of [
+    { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { code: 'ArrowLeft' },
+    { altKey: true, ctrlKey: true }, { altKey: true, metaKey: true },
+    { altKey: true, shiftKey: true }, { altKey: true, code: 'ArrowUp' }
+  ]) {
     const s = setup();
     assert.equal(s.key('keydown', options).stopped, false);
     s.advance(500);
@@ -148,6 +230,7 @@ test('输入框、可编辑区域、组合键和其他方向键保留原行为',
     const s = setup();
     s.target[field] = true;
     assert.equal(s.key('keydown').stopped, false);
+    assert.equal(s.key('keydown', { altKey: true }).stopped, false);
   }
 });
 
@@ -166,6 +249,7 @@ test('无视频页面保留原按键', () => {
   const s = setup();
   s.hideVideos();
   assert.equal(s.key('keydown').stopped, false);
+  assert.equal(s.key('keydown', { altKey: true }).stopped, false);
 });
 
 test('普通网站无需原生快捷键即可短按快进、长按倍速并恢复', () => {
