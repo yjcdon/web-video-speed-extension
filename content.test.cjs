@@ -88,12 +88,19 @@ for (const host of ['www.youtube.com', 'www.bilibili.com', 'www.douyin.com', 'ex
     s.advance(499);
     assert.equal(s.video.playbackRate, 1.5);
     s.advance(1);
-    assert.equal(s.video.playbackRate, 3);
+    assert.equal(s.video.playbackRate, 2);
     s.key('keyup');
     s.advance(120);
     assert.equal(s.video.playbackRate, 1.5);
   });
 }
+
+test('长按优先使用已保存的倍率', () => {
+  const s = setup('example.com', '/watch', { holdSpeed: 3 });
+  s.key('keydown');
+  s.advance(500);
+  assert.equal(s.video.playbackRate, 3);
+});
 
 test('YouTube 短按松开仅快进五秒，长按与自动重复不跳秒', () => {
   const s = setup();
@@ -257,7 +264,7 @@ test('普通网站无需原生快捷键即可短按快进、长按倍速并恢�
   s.key('keydown'); s.advance(100); s.key('keyup');
   assert.equal(s.video.currentTime, 15);
   s.key('keydown'); s.advance(500);
-  assert.equal(s.video.playbackRate, 3);
+  assert.equal(s.video.playbackRate, 2);
   assert.equal(s.key('keydown', { repeat: true }).stopped, true);
   s.key('keyup'); s.advance(120);
   assert.equal(s.video.playbackRate, 1.5);
@@ -270,7 +277,7 @@ test('播放中的视频优先于面积更大的暂停视频', () => {
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 700 }) };
   s.setVideos([paused, s.video]);
   s.key('keydown'); s.advance(500);
-  assert.equal(s.video.playbackRate, 3);
+  assert.equal(s.video.playbackRate, 2);
   assert.equal(paused.playbackRate, 1.5);
 });
 
@@ -282,7 +289,7 @@ test('多个播放中视频按可见面积选择，屏幕外、隐藏和已结�
     getBoundingClientRect: () => ({ left: 0, top: 900, right: 1200, bottom: 1800 }) };
   s.setVideos([small, offscreen, s.video]);
   s.key('keydown'); s.advance(500);
-  assert.equal(s.video.playbackRate, 3);
+  assert.equal(s.video.playbackRate, 2);
   assert.equal(small.playbackRate, 1.5);
   assert.equal(offscreen.playbackRate, 1.5);
   s.key('keyup'); s.advance(120);
@@ -312,7 +319,7 @@ test('嵌入播放器来源和 about:blank 框架使用通用按键规则', () =
     const s = setup(host, path);
     assert.equal(s.key('keydown').stopped, true);
     s.advance(500);
-    assert.equal(s.video.playbackRate, 3);
+    assert.equal(s.video.playbackRate, 2);
     s.key('keyup'); s.advance(120);
     assert.equal(s.video.playbackRate, 1.5);
   }

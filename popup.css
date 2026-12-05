@@ -65,7 +65,7 @@ input[type="range"] {
   margin: 4px 0;
   border-radius: 999px;
   outline: none;
-  background: linear-gradient(to right, #00aeec var(--progress, 17.46%), #e3e5e7 var(--progress, 17.46%));
+  background: linear-gradient(to right, #00aeec var(--progress, 11.11%), #e3e5e7 var(--progress, 11.11%));
   appearance: none;
 }
 

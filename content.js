@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_KEY = 'holdSpeed';
-  const DEFAULT_SPEED = 3;
+  const DEFAULT_SPEED = 2;
   const DEFAULT_SKIP_SECONDS = 90;
   const HOLD_DELAY_MS = 500;
   const USE_NATIVE_KEYS = /(^|\.)(bilibili|douyin)\.com$/.test(location.hostname);

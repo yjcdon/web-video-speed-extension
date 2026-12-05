@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_KEY = 'holdSpeed';
-  const DEFAULT_SPEED = 3;
+  const DEFAULT_SPEED = 2;
   const DEFAULT_SKIP_SECONDS = 90;
   const slider = document.getElementById('speedSlider');
   const output = document.getElementById('speedOutput');
